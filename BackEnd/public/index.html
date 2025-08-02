@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Car Agency Dashboard</title>
+  <style>
+    body { font-family: sans-serif; margin: 1rem auto; max-width: 700px; }
+    .hidden { display: none; }
+    .car-card { border: 1px solid #ddd; padding: 0.75rem; margin-bottom: 8px; border-radius: 6px; }
+    .car-card input { margin-right: 4px; }
+    .toolbar { margin-bottom: 1.5rem; }
+    .toolbar input { width: 60%; }
+
+    .status-label {
+      font-weight: bold;
+      padding: 4px 8px;
+      border-radius: 4px;
+    }
+    .available { color: green; }
+    .rented { color: orange; }
+  </style>
+</head>
+<body>
+
+  <h1>🚗 Car Agency</h1>
+
+  <!-- Login Section -->
+  <section class="toolbar" id="login-section">
+    <h2>👤 تسجيل الدخول</h2>
+    <input type="text" id="username" placeholder="Username" />
+    <input type="password" id="password" placeholder="Password" />
+    <button id="btn-login">Login</button>
+    <p id="login-status"></p>
+  </section>
+
+  <!-- Search + Add Car Section -->
+  <section class="toolbar hidden" id="tools">
+    <input type="text" id="search" placeholder="ابحث بالماركة أو الموديل" />
+    <button id="btn-search">Search</button>
+
+    <h2>أضف سيارة جديدة</h2>
+    <input type="text" id="brand-in" placeholder="Brand" />
+    <input type="text" id="model-in" placeholder="Model" />
+    <select id="status-in">
+      <option value="available">Available</option>
+      <option value="rented">Rented</option>
+    </select>
+    <button id="btn-add">Add Car</button>
+  </section>
+
+  <!-- Car List -->
+  <div id="cars"></div>
+
+<script>
+  /*** 1) Global state ***/
+  let token = '';
+  let cars = [];
+
+  /*** 2) Auth Header Helper ***/
+  function authHeaders() {
+    return token ? { "Authorization": "Bearer " + token } : {};
+  }
+
+  /*** 3) API Helper ***/
+  async function api(path, opts = {}) {
+    opts.headers = {
+      "Content-Type": "application/json",
+      ...authHeaders()
+    };
+    const res = await fetch(`http://localhost:5000${path}`, opts);
+    if (!res.ok) {
+      const txt = await res.text();
+      throw new Error(res.status + ': ' + txt);
+    }
+    return res.status === 204 ? null : res.json();
+  }
+
+  /*** 4) Login ***/
+  document.getElementById('btn-login').onclick = async () => {
+    try {
+      const data = await api('/api/login', {
+        method: 'POST',
+        body: JSON.stringify({
+          username: document.getElementById('username').value,
+          password: document.getElementById('password').value
+        })
+      });
+      token = data.token;
+      document.getElementById('login-status').innerText = "✅ تم تسجيل الدخول";
+      document.getElementById('login-section').classList.add('hidden');
+      document.getElementById('tools').classList.remove('hidden');
+      await refreshCars();
+    } catch (e) {
+      document.getElementById('login-status').innerText = "❌ " + e.message;
+    }
+  };
+
+  /*** 5) CRUD + Toggle functions ***/
+  async function refreshCars(q = '') {
+    cars = await api('/api/cars' + (q.trim() ? `?q=${encodeURIComponent(q)}` : ''));
+    renderList();
+  }
+
+  async function addCar() {
+    const newCar = await api('/api/cars', {
+      method: 'POST',
+      body: JSON.stringify({
+        brand: document.getElementById('brand-in').value,
+        model: document.getElementById('model-in').value,
+        status: document.getElementById('status-in').value
+      })
+    });
+    cars.unshift(newCar);
+    renderList();
+    // Clear inputs
+    document.getElementById('brand-in').value = '';
+    document.getElementById('model-in').value = '';
+    document.getElementById('status-in').value = 'available';
+  }
+
+  async function updateCar(id, body) {
+    const updated = await api(`/api/cars/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(body)
+    });
+    cars = cars.map(c => c.id === id ? updated : c);
+    renderList();
+  }
+
+  async function toggleStatus(id) {
+    const updated = await api(`/api/cars/${id}/status`, { method: 'PATCH' });
+    cars = cars.map(c => c.id === id ? updated : c);
+    renderList();
+  }
+
+  async function deleteCar(id) {
+    if (!confirm('هل أنت متأكد؟')) return;
+    await api(`/api/cars/${id}`, { method: 'DELETE' });
+    cars = cars.filter(c => c.id !== id);
+    renderList();
+  }
+
+  /*** 6) Render List ***/
+  function renderList() {
+    const container = document.getElementById('cars');
+    container.innerHTML = cars.map(c => `
+      <div class="car-card" data-id="${c.id}">
+        <input data-field="brand" value="${c.brand}" />
+        <input data-field="model" value="${c.model}" />
+
+        <span class="status-label ${c.status}">
+          ${c.status === 'available' ? 'available' : 'Rented'}
+        </span>
+
+        <button data-action="update">Update</button>
+        <button data-action="toggle">${c.status === 'available' ? 'Rent' : 'Return'}</button>
+        <button data-action="delete">Delete</button>
+      </div>
+    `).join('');
+
+    container.querySelectorAll('.car-card').forEach(card => {
+      const id = Number(card.dataset.id);
+      const brandInput = card.querySelector('[data-field=brand]');
+      const modelInput = card.querySelector('[data-field=model]');
+
+      card.querySelector('[data-action=update]').onclick = () => {
+        updateCar(id, {
+          brand: brandInput.value,
+          model: modelInput.value
+        });
+      };
+
+      card.querySelector('[data-action=toggle]').onclick = () => toggleStatus(id);
+      card.querySelector('[data-action=delete]').onclick = () => deleteCar(id);
+    });
+  }
+
+  /*** 7) Event Listeners ***/
+  document.getElementById('btn-search').onclick = () => {
+    refreshCars(document.getElementById('search').value);
+  };
+
+  document.getElementById('btn-add').onclick = addCar;
+</script>
+
+</body>
+</html>
